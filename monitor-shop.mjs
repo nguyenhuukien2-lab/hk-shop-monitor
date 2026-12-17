@@ -34,28 +34,31 @@ async function check(){
         return r.ok && r.headers.get('content-type')?.startsWith('image/');
       }).catch(()=>false),
     ]);
+    const clientChecks={home,market,assistant,storage:Boolean(storage)};
     const response=await fetch(origin+'/api/site/probe',{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
       headers:{Authorization:'Bearer '+HK_MONITOR_SECRET,'Content-Type':'application/json'},
-      body:JSON.stringify({home,market,assistant,storage:Boolean(storage)})});
-    if(!response.ok) throw Error('probe');
+      body:JSON.stringify(clientChecks)}).catch(()=>null);
+    if(!response?.ok) return ['probe',...Object.keys(clientChecks).filter(k=>!clientChecks[k])];
     const result=await response.json();
     const problems=Object.keys(result.checks).filter(k=>!result.checks[k]);
-    if(result.crashes) problems.push('React');
-    if(result.errors) problems.push('API 5xx');
-    if(result.suspicious) problems.push('Đăng nhập bất thường');
+    if(result.crashes) problems.push('react');
+    if(result.errors) problems.push('api');
+    if(result.suspicious) problems.push('login');
     return problems;
   }finally{await browser.close();}
 }
-const problems=await check().catch(()=>['Không kiểm tra được website hoặc API giám sát']);
-const state=problems.length?'failure':'success';
-if(state!==process.env.LAST_HEALTH || process.env.GITHUB_EVENT_NAME==='workflow_dispatch'){
-  const text=problems.length?'🔴 HK Shop cần kiểm tra • '+problems.join(', '):
-    process.env.LAST_HEALTH==='failure'?'🟢 HK Shop đã hoạt động trở lại':'🟢 HK Shop hoạt động bình thường';
+
+const issues=await check().catch(()=>['browser','probe']);
+const response=await fetch(SUPABASE_URL+'/functions/v1/hk-watch',{
+  method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),
+  headers:{Authorization:'Bearer '+process.env.HK_WATCH_KEY,'Content-Type':'application/json'},
+  body:JSON.stringify({issues}),
+}).then(r=>r.ok?r.json():null).catch(()=>null);
+if(!response?.ok){
   const sent=await fetch('https://api.telegram.org/bot'+HK_TELEGRAM_TOKEN+'/sendMessage',{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({chat_id:HK_TELEGRAM_CHAT_ID,text:text+'\nGiám sát GitHub • '+new Date().toLocaleString('vi-VN',{timeZone:'Asia/Ho_Chi_Minh'})}),
+    body:JSON.stringify({chat_id:HK_TELEGRAM_CHAT_ID,text:'🔴 HK Shop • Mất kết nối bộ cảnh báo Supabase. Kiểm tra GitHub Actions. '+issues.join(', ')}),
   }).then(r=>r.ok).catch(()=>false);
-  if(!sent) throw Error('Telegram delivery failed');
-  console.log('Notification accepted');
+  throw Error(sent?'Watch unavailable, fallback delivered':'Watch and fallback unavailable');
 }
-appendFileSync(process.env.GITHUB_ENV,'HEALTH='+state+'\n');
+appendFileSync(process.env.GITHUB_ENV,'HEALTH='+(issues.length?'failure':'success')+'\n');

@@ -5,7 +5,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 concurrency:
   group: hk-shop-monitor
   cancel-in-progress: false
@@ -24,19 +23,11 @@ jobs:
           npm pack playwright-core@1.56.1 --ignore-scripts --silent
           test "$(openssl dgst -sha512 -binary playwright-core-1.56.1.tgz | openssl base64 -A)" = 'hutraynyn31F+Bifme+Ps9Vq59hKuUCz7H1kDOcBs+2oGguKkWTU50bBWrtz34OUWmIwpBTWDxaRPXrIXkgvmQ=='
           npm install --ignore-scripts --no-audit --no-fund ./playwright-core-1.56.1.tgz
-      - name: Previous status
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          previous=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/monitor.yml/runs?status=completed&per_page=1" --jq '.workflow_runs[0].id // empty')
-          if [ -n "$previous" ]; then
-            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$previous/jobs" --jq '.jobs[0].steps[] | select(.name=="Service health") | .conclusion')
-            case "$state" in success|failure) echo "LAST_HEALTH=$state" >> "$GITHUB_ENV";; esac
-          fi
       - name: Probe and notify
         env:
           NODE_PATH: ${{ runner.temp }}/driver/node_modules
           BROWSER_CHANNEL: chrome
+          HK_WATCH_KEY: ${{ secrets.HK_WATCH_KEY }}
           HK_MONITOR_URL: ${{ secrets.HK_MONITOR_URL }}
           SUPABASE_URL: ${{ secrets.HK_SUPABASE_URL }}
           HK_MONITOR_SECRET: ${{ secrets.HK_MONITOR_SECRET }}
